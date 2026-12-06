@@ -1,4 +1,6 @@
 // Copyright © 2026 Dupl3xx, Open Samandarin Authors
+// | Date | Summary | Reason | Ticket | Model |
+// | 2026-12-06 | Use a shared allocator for libssh2 keyboard-interactive replies. | Keep allocation and release in the same CRT in Debug and Release builds. | | GPT-6 |
 #include "sftpconn.h"
 #include <ws2tcpip.h>
 #include <stdio.h>
@@ -124,6 +126,25 @@ void CSftpConnection::SetError(const char* ctx)
     ErrorMsg = buf;
 }
 
+// libssh2 frees keyboard-interactive responses allocated by this plug-in.
+static LIBSSH2_ALLOC_FUNC(SftpSessionAlloc)
+{
+    (void)abstract;
+    return malloc(count);
+}
+
+static LIBSSH2_FREE_FUNC(SftpSessionFree)
+{
+    (void)abstract;
+    free(ptr);
+}
+
+static LIBSSH2_REALLOC_FUNC(SftpSessionRealloc)
+{
+    (void)abstract;
+    return realloc(ptr, count);
+}
+
 bool CSftpConnection::Connect(const char* host, int port, const char* user, const char* password, const char* keyFile,
                               bool useCompression, int protocol, bool scpFallback)
 {
@@ -150,7 +171,7 @@ bool CSftpConnection::Connect(const char* host, int port, const char* user, cons
     }
     freeaddrinfo(res);
 
-    Session = libssh2_session_init();
+    Session = libssh2_session_init_ex(SftpSessionAlloc, SftpSessionFree, SftpSessionRealloc, nullptr);
     if (!Session) { ErrorMsg = "libssh2_session_init failed."; Disconnect(); return false; }
     libssh2_session_set_blocking(Session, 1);
 
